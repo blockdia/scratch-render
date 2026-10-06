@@ -25,6 +25,7 @@ const samePerspective = (a, b) => a === b || Boolean(a && b && sameArray(a.frame
  * @type {twgl.v3}
  */
 const __isTouchingPosition = twgl.v3.create();
+const __maskedTouchingColor = new Uint8ClampedArray(4);
 const FLOATING_POINT_ERROR_ALLOWANCE = 1e-6;
 
 /**
@@ -281,11 +282,6 @@ class Drawable {
         const maskSkin = this.maskSkin;
         if ((maskSkin || this.skin) && (maskSkin || this.skin).getTexture) {
             this._uniforms.u_mask = (maskSkin || this.skin).getTexture(this.scale);
-        }
-        if (maskSkin) {
-            // Use nearest filtering for both GPU and CPU, including luminance and partial alpha.
-            const gl = this._renderer.gl;
-            twgl.setTextureParameters(gl, this._uniforms.u_mask, {minMag: gl.NEAREST});
         }
         return this._uniforms;
     }
@@ -765,6 +761,12 @@ class Drawable {
         return this.skin.isTouchingLinear(getLocalPosition(this, vec));
     }
 
+    _isTouchingNearestTexel (vec) {
+        const position = getLocalPosition(this, vec);
+        if (position[0] < 0 || position[0] > 1 || position[1] < 0 || position[1] > 1) return false;
+        return this.skin._silhouette.colorAtNearestTexel(position, __maskedTouchingColor)[3] > 0;
+    }
+
     /**
      * Get the precise bounds for a Drawable.
      * This function applies the transform matrix to the known convex hull,
@@ -915,7 +917,10 @@ class Drawable {
             const scale = this.scale;
             this.skin.updateSilhouette(scale);
 
-            if (this.skin.useNearest(scale, this)) {
+            if (this.skin === this.maskSkin) {
+                // A shared texture is forced to NEAREST by the draw path, including the sprite itself.
+                this.isTouching = this._isTouchingNearestTexel;
+            } else if (this.skin.useNearest(scale, this)) {
                 this.isTouching = this._isTouchingNearest;
             } else {
                 this.isTouching = this._isTouchingLinear;
@@ -990,11 +995,11 @@ class Drawable {
             return dst;
         }
 
-        const textColor =
-        // commenting out to only use nearest for now
-        // drawable.skin.useNearest(drawable._scale, drawable) ?
-             drawable.skin._silhouette.colorAtNearest(localPosition, dst);
-        // : drawable.skin._silhouette.colorAtLinear(localPosition, dst);
+        // Shared costume/mask textures use the same texel rule in both samplers.
+        // Preserve the historical color-sensing rule for other sprites.
+        const textColor = drawable.skin === drawable.maskSkin ?
+            drawable.skin._silhouette.colorAtNearestTexel(localPosition, dst) :
+            drawable.skin._silhouette.colorAtNearest(localPosition, dst);
 
         if (drawable.enabledEffects !== 0) EffectTransform.transformColor(drawable, textColor, effectMask);
         for (let i = 0; i < 4; i++) textColor[i] *= localPosition[2];

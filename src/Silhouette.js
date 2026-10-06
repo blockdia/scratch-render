@@ -203,6 +203,20 @@ class Silhouette {
     }
 
     /**
+     * Sample normalized texture coordinates using WebGL NEAREST and CLAMP_TO_EDGE.
+     * Kept separate from Scratch's historical width-minus-one sampling rule.
+     * @param {Array<number>} vec Normalized texture coordinates.
+     * @param {Uint8ClampedArray} dst Output premultiplied color.
+     * @returns {Uint8ClampedArray} Sampled color.
+     */
+    colorAtNearestTexel (vec, dst) {
+        this.unlazy();
+        if (!this._colorData || !this._width || !this._height ||
+            !Number.isFinite(vec[0]) || !Number.isFinite(vec[1])) return dst.fill(0);
+        return this._getColor(this, Math.floor(vec[0] * this._width), Math.floor(vec[1] * this._height), dst);
+    }
+
+    /**
      * Sample a color from the silhouette at a given local position using
      * "linear interpolation"
      * @param {twgl.v3} vec [x,y] texture space (0-1)

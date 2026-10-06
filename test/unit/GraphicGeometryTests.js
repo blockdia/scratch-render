@@ -190,7 +190,7 @@ test('costume alpha and luminance masks affect collision and premultiplied CPU c
     const mask = new MockSkin(1, {skinWasAltered: () => {}});
     renderer._allSkins[1] = mask;
     mask.updateSilhouette = () => {};
-    mask._silhouette.colorAtNearest = (p, dst) => {
+    mask._silhouette.colorAtNearestTexel = (p, dst) => {
         dst.set(p[0] < 0.5 ? [0, 0, 0, 128] : [255, 255, 255, 255]);
         return dst;
     };

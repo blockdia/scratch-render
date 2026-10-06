@@ -2437,6 +2437,11 @@ class RenderWebGL extends EventEmitter {
                 );
             }
 
+            // Set sampler state at draw time, including masks shared with a costume texture.
+            if (uniforms.u_maskMode && uniforms.u_mask) {
+                twgl.setTextureParameters(gl, uniforms.u_mask, {minMag: gl.NEAREST});
+            }
+
             const compositor = this._containerCompositor;
             const steps = compositor && (uniforms.u_clipStage || uniforms.u_maskStage) ?
                 compositor.steps(drawableID) : [];

@@ -29,7 +29,7 @@ const opacity = (u, skin, uv) => {
     position[1] = row(u.u_maskRowY) / w;
     let alpha = 0;
     if (position.every(n => n >= 0 && n <= 1)) {
-        skin._silhouette.colorAtNearest(position, color);
+        skin._silhouette.colorAtNearestTexel(position, color);
         alpha = (u.u_maskMode === 2 ? (color[0] * 0.2126) + (color[1] * 0.7152) + (color[2] * 0.0722) :
             color[3]) / 255;
     }
