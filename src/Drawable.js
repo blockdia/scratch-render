@@ -9,6 +9,16 @@ const Geometry = require('./GraphicGeometry');
 const Projective = require('./ProjectiveTransform');
 const CostumeMask = require('./CostumeMask');
 
+const NINE_SLICE_FIELDS = ['width', 'height', 'left', 'right', 'top', 'bottom'];
+const MASK_FIELDS = ['skinId', 'mode', 'space', 'inverted', 'x', 'y', 'width', 'height'];
+const CLIP_FIELDS = ['type', 'space', 'inverted', 'left', 'right', 'bottom', 'top', 'radius'];
+const sameFields = (a, b, fields) => a === b || Boolean(a && b && fields.every(key => a[key] === b[key]));
+const sameArray = (a, b) => a === b || Boolean(a && b && a.length === b.length &&
+    a.every((value, i) => value === b[i]));
+const samePerspective = (a, b) => a === b || Boolean(a && b && sameArray(a.frame, b.frame) &&
+    a.corners.length === b.corners.length && a.corners.every((point, i) => sameArray(point, b.corners[i])));
+
+
 /**
  * An internal workspace for calculating texture locations from world vectors
  * this is REUSED for memory conservation reasons
@@ -328,22 +338,23 @@ class Drawable {
     }
 
     updateNineSlice (value) {
-        if (JSON.stringify(value) === JSON.stringify(this._nineSlice)) return;
+        if (sameFields(value, this._nineSlice, NINE_SLICE_FIELDS)) return;
         this._nineSlice = value ? Object.assign({}, value) : null;
         this._skinWasAltered();
     }
 
     updatePerspective (value, offset = [0, 0]) {
-        if (JSON.stringify(value) === JSON.stringify(this._perspective) &&
+        if (samePerspective(value, this._perspective) &&
             offset.every((n, i) => n === this._geometryOffset[i])) return;
-        this._perspective = value ? JSON.parse(JSON.stringify(value)) : null;
+        this._perspective = value ? {frame: value.frame ? value.frame.slice() : null,
+            corners: value.corners.map(point => point.slice())} : null;
         this._perspectiveMatrix = value && value.frame ? Projective.matrix(value.frame, value.corners) : null;
         this._geometryOffset = offset.slice();
         this._skinWasAltered();
     }
 
     updateCostumeMask (value) {
-        if (JSON.stringify(value) === JSON.stringify(this._costumeMask)) return;
+        if (sameFields(value, this._costumeMask, MASK_FIELDS)) return;
         this._costumeMask = value ? {...value} : null;
         this.setConvexHullDirty();
         this._renderer.dirty = true;
@@ -365,7 +376,7 @@ class Drawable {
     }
 
     updateClipShape (shape, offset = [0, 0]) {
-        if (JSON.stringify(shape) === JSON.stringify(this._clipShape) &&
+        if (sameFields(shape, this._clipShape, CLIP_FIELDS) &&
             offset.every((n, i) => n === this._clipOffset[i])) return;
         this._clipShape = shape ? Object.assign({}, shape) : null;
         this._clipOffset = offset.slice();
