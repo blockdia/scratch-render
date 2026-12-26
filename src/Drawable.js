@@ -99,7 +99,7 @@ class Drawable {
          * @type {Object.<string,*>}
          * @private
          */
-        this._uniforms = {
+        this._uniforms = Object.assign({
             /**
              * The model matrix, to concat with projection at draw time.
              * @type {module:twgl/m4.Mat4}
@@ -112,11 +112,9 @@ class Drawable {
              */
             u_silhouetteColor: Drawable.color4fFromID(this._id),
             u_clipPlane: [0, 0, 0],
-            ...Geometry.clipUniforms(null),
-            ...CostumeMask.defaults(),
             u_sliceX: [0, 0, 0, 0],
             u_sliceY: [0, 0, 0, 0]
-        };
+        }, Geometry.clipUniforms(null), CostumeMask.defaults());
 
         // Effect values are uniforms too
         const numEffects = ShaderManager.EFFECTS.length;
@@ -337,7 +335,7 @@ class Drawable {
 
     updateCostumeMask (value) {
         if (sameFields(value, this._costumeMask, MASK_FIELDS)) return;
-        this._costumeMask = value ? {...value} : null;
+        this._costumeMask = value ? Object.assign({}, value) : null;
         this.setConvexHullDirty();
         this._renderer.dirty = true;
     }

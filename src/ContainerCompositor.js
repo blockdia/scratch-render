@@ -502,12 +502,11 @@ class ContainerCompositor {
             u_clipPlane: [0, 0, 1],
             u_sliceX: [0, 0, 0, 0],
             u_sliceY: [0, 0, 0, 0],
-            ...Geometry.clipUniforms(state.clip, state.clip && state.clip.space === 'stage' ?
-                [1, 0, 0, 1, 0, 0] :
-                [bounds.width, 0, 0, -bounds.height, bounds.left, bounds.top]),
             u_projectionMatrix: projection,
             u_modelMatrix: model
-        }, opts.extraUniforms));
+        }, Geometry.clipUniforms(state.clip, state.clip && state.clip.space === 'stage' ?
+            [1, 0, 0, 1, 0, 0] :
+            [bounds.width, 0, 0, -bounds.height, bounds.left, bounds.top]), opts.extraUniforms));
         const steps = [{world: state.matrix3, inverse: state.inverse3, warp: state.warp},
             ...node.ancestors.slice().reverse()
                 .map(id => this.states.get(id))
