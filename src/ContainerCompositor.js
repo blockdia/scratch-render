@@ -6,6 +6,7 @@ const Rectangle = require('./Rectangle');
 const Geometry = require('./GraphicGeometry');
 const Warp = require('./ContainerGeometry');
 const Mesh = require('./ContainerGeometryMesh');
+const TextBubbleSkin = require('./TextBubbleSkin');
 
 const IDENTITY = [1, 0, 0, 1, 0, 0];
 const EMPTY_PATH = [];
@@ -22,18 +23,19 @@ class ContainerCompositor {
     constructor (renderer) {
         this.renderer = renderer;
         this.states = new Map();
+        // Track active IDs as they change so moving one group never scans its siblings.
+        this._activeIds = new Set();
         this.active = false;
         this.pool = [];
     }
 
-    setStates (states) {
-        const ids = new Set();
-        for (const state of states) {
-            ids.add(state.id);
-            this.setState(state.id, state.effects, state.clip, state.matrix, false, state.geometry);
+    setStates (states, partial = false) {
+        if (!partial) {
+            this.states.clear();
+            this._activeIds.clear();
         }
-        for (const id of this.states.keys()) {
-            if (!ids.has(id)) this.states.delete(id);
+        for (const state of states) {
+            this.setState(state.id, state.effects, state.clip, state.matrix || IDENTITY, false, state.geometry || null);
         }
         this._updateActive();
     }
@@ -62,12 +64,14 @@ class ContainerCompositor {
             uniforms,
             getUniforms: () => uniforms};
         this.states.set(id, state);
+        if (enabledEffects || state.clip || state.warp) this._activeIds.add(id);
+        else this._activeIds.delete(id);
         if (update) this._updateActive();
     }
 
     _updateActive () {
-        this.active = Array.from(this.states.values()).some(state => state.enabledEffects || state.clip || state.warp);
-        if (!this.active) this._releaseFrom(0);
+        this.active = this._activeIds.size > 0;
+        if (!this.active && this.pool.length) this._releaseFrom(0);
         this.renderer.dirty = true;
     }
 
@@ -153,7 +157,8 @@ class ContainerCompositor {
                 const paths = this.paths(drawableId);
                 const index = paths.indexOf(id);
                 const drawable = this.renderer._allDrawables[drawableId];
-                if (index < 0 || !drawable || !drawable.skin || drawable.skin.private) continue;
+                if (index < 0 || !drawable || !drawable.skin || drawable.skin.private ||
+                    drawable.skin instanceof TextBubbleSkin) continue;
                 const steps = paths.slice(index + 1).reverse()
                     .map(path => this.states.get(path))
                     .filter(s => s && s.warp)

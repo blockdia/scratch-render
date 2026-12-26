@@ -3,6 +3,8 @@ const Silhouette = require('../../src/Silhouette');
 const Mask = require('../../src/CostumeMask');
 const Drawable = require('../../src/Drawable');
 const MockSkin = require('../fixtures/MockSkin');
+const RenderWebGL = require('../../src/RenderWebGL');
+const RenderConstants = require('../../src/RenderConstants');
 
 const silhouette = (width, height, pixels) => {
     const result = new Silhouette();
@@ -73,5 +75,103 @@ test('a shared costume and mask use matching color and hit samples even when ord
     d.updateCostumeMask(null);
     d.updateCPURenderAttributes();
     t.equal(d.isTouching, d._isTouchingLinear, 'removing the mask restores ordinary filtering');
+    t.end();
+});
+
+test('a full-width nine-slice border cannot map an outside point back onto an opaque texel', t => {
+    const renderer = Object.create(RenderWebGL.prototype);
+    const d = new Drawable(0, renderer);
+    Object.assign(renderer, {_drawList: [0],
+        _allDrawables: [d],
+        _nativeSize: [480, 360],
+        _gl: {canvas: {clientWidth: 480, clientHeight: 360}},
+        _xLeft: -240,
+        _yTop: 180});
+    const skin = new MockSkin(0, {skinWasAltered: () => d._skinWasAltered()});
+    skin.size = [100, 60];
+    skin.rotationCenter = [50, 30];
+    d.skin = skin;
+    d.updateProperties({direction: 45});
+    d.updateNineSlice({width: 200, height: 60, left: 0, right: 100, top: 0, bottom: 0});
+    // (-85, -85) lies inside the axis-aligned bounds, but beyond the rotated quad's left edge.
+    for (const [w, h] of [[100, 60], [1, 1]]) {
+        skin._silhouette = silhouette(w, h, new Uint8ClampedArray(w * h * 4).fill(255));
+        for (const nearest of [true, false]) {
+            skin.useNearest = () => nearest;
+            t.equal(renderer.pick(155, 265), RenderConstants.ID_NONE);
+            t.notOk(renderer.drawableTouching(0, 155, 265));
+            t.equal(Drawable.sampleColor4b([-85, -85], d, new Uint8ClampedArray(4))[3], 0);
+            t.equal(renderer.pick(180, 240), 0, 'the interior of the resized quad remains pickable');
+        }
+    }
+    t.end();
+});
+
+test('framebuffer scale is used once per distinct texture, including shared and independent masks', t => {
+    const renderer = Object.create(RenderWebGL.prototype);
+    const d = new Drawable(0, renderer);
+    const scales = [];
+    const textures = [{}, {}];
+    const skins = textures.map((texture, id) => {
+        const skin = new MockSkin(id, {skinWasAltered: () => d._skinWasAltered()});
+        skin.size = [84, 52];
+        skin.useNearest = () => false;
+        skin.getTexture = scale => {
+            scales.push([id, ...scale]);
+            return texture;
+        };
+        return skin;
+    });
+    const uniforms = {};
+    const gl = {
+        LINEAR: 9729,
+        NEAREST: 9728,
+        useProgram () {},
+        drawArrays () {},
+        bindTexture (target, texture) {
+            this.bound = texture;
+        },
+        texParameteri (target, name, filter) {
+            this.bound.filter = filter;
+        }
+    };
+    const shader = {uniformSetters: {
+        u_skin: value => {
+            uniforms.skin = value;
+        },
+        u_mask: value => {
+            uniforms.mask = value;
+        }
+    }};
+    Object.assign(renderer, {_allDrawables: [d],
+        _allSkins: skins,
+        _nativeSize: [480, 360],
+        _gl: gl,
+        _exitRegion: null,
+        _bufferInfo: {attribs: {}},
+        _shaderManager: {getShader: () => shader}});
+    d.skin = skins[0];
+    const draw = () => renderer._drawTheseDirect([0], 'default', null,
+        {framebufferWidth: 960, framebufferHeight: 720});
+    const mask = {skinId: 0, mode: 'alpha', space: 'local', x: 0, y: 0, width: 84, height: 52};
+    d.getUniforms();
+    t.same(scales, [], 'reading drawable metadata does not redraw a text bubble');
+    draw();
+    draw();
+    t.same(scales.splice(0), [[0, 200, 200], [0, 200, 200]], 'no native-scale redraw between frames');
+    t.equal(uniforms.skin, textures[0]);
+    t.equal(uniforms.mask, textures[0]);
+    t.equal(textures[0].filter, gl.LINEAR);
+    d.updateCostumeMask(mask);
+    draw();
+    t.same(scales.splice(0), [[0, 200, 200]]);
+    t.equal(uniforms.mask, textures[0]);
+    t.equal(textures[0].filter, gl.NEAREST);
+    d.updateCostumeMask({...mask, skinId: 1});
+    draw();
+    t.same(scales, [[0, 200, 200], [1, 200, 200]]);
+    t.equal(uniforms.mask, textures[1]);
+    t.equal(textures[0].filter, gl.LINEAR);
+    t.equal(textures[1].filter, gl.NEAREST);
     t.end();
 });

@@ -36,19 +36,12 @@ const FLOATING_POINT_ERROR_ALLOWANCE = 1e-6;
  *
  * @param {Drawable} drawable The drawable to get the inverse matrix and uniforms from
  * @param {twgl.v3} vec [x,y] scratch space vector
- * @return {twgl.v3} [x,y] texture space float vector - transformed by effects and matrix
+ * @return {?twgl.v3} Texture coordinates and opacity, or null if clipped.
  */
 const getLocalPosition = (drawable, vec) => {
-    if (drawable._scale[0] === 0 || drawable._scale[1] === 0) {
-        __isTouchingPosition[0] = __isTouchingPosition[1] = -1;
-        return __isTouchingPosition;
-    }
+    if (drawable._scale[0] === 0 || drawable._scale[1] === 0) return null;
     const compositor = drawable._renderer._containerCompositor;
-    if (compositor && compositor.active && compositor.isPointClipped(drawable._id, vec)) {
-        __isTouchingPosition[0] = -1;
-        __isTouchingPosition[1] = -1;
-        return __isTouchingPosition;
-    }
+    if (compositor && compositor.active && compositor.isPointClipped(drawable._id, vec)) return null;
     if (compositor && compositor.active) vec = compositor.unwarpPoint(drawable._id, vec);
     // Transform from world coordinates to Drawable coordinates.
     const localPosition = __isTouchingPosition;
@@ -62,21 +55,18 @@ const getLocalPosition = (drawable, vec) => {
     // localPosition matches that transformation.
     localPosition[0] = 0.5 - (((v0 * m[0]) + (v1 * m[4]) + m[12]) / d);
     localPosition[1] = (((v0 * m[1]) + (v1 * m[5]) + m[13]) / d) + 0.5;
-    if (!Number.isFinite(localPosition[0]) || !Number.isFinite(localPosition[1])) {
-        localPosition[0] = localPosition[1] = -1;
-        return localPosition;
-    }
+    if (!Number.isFinite(localPosition[0]) || !Number.isFinite(localPosition[1])) return null;
     // Fix floating point issues near 0. Filed https://github.com/LLK/scratch-render/issues/688 that
     // they're happening in the first place.
     // TODO: Check if this can be removed after render pull 479 is merged
     if (Math.abs(localPosition[0]) < FLOATING_POINT_ERROR_ALLOWANCE) localPosition[0] = 0;
     if (Math.abs(localPosition[1]) < FLOATING_POINT_ERROR_ALLOWANCE) localPosition[1] = 0;
-    if (drawable.isTexturePositionClipped(localPosition)) {
-        localPosition[0] = -1;
-        localPosition[1] = -1;
-        return localPosition;
-    }
+    // A zero-width source slice maps even out-of-quad points to its border texel.
+    // Reject them before remapping. Sentinel UVs can still hit a one-pixel silhouette.
+    if (drawable._nineSlice && (localPosition[0] < 0 || localPosition[0] > 1 ||
+        localPosition[1] < 0 || localPosition[1] > 1)) return null;
     const maskOpacity = drawable.maskOpacity(localPosition);
+    if (drawable.isTexturePositionClipped(localPosition, maskOpacity)) return null;
     drawable.mapTexturePosition(localPosition, localPosition);
     // Apply texture effect transform if the localPosition is within the drawable's space,
     // and any effects are currently active.
@@ -279,10 +269,6 @@ class Drawable {
         }
         this._updateClipUniform();
         this._updateGeometryUniforms();
-        const maskSkin = this.maskSkin;
-        if ((maskSkin || this.skin) && (maskSkin || this.skin).getTexture) {
-            this._uniforms.u_mask = (maskSkin || this.skin).getTexture(this.scale);
-        }
         return this._uniforms;
     }
 
@@ -324,13 +310,13 @@ class Drawable {
     /**
      * Test an uneffected texture position after updating CPU render attributes.
      * @param {Array<number>} point Texture coordinates.
+     * @param {number} [opacity] Precomputed mask opacity for the same point.
      * @returns {boolean} Whether this point is clipped.
      */
-    isTexturePositionClipped (point) {
+    isTexturePositionClipped (point, opacity = this.maskOpacity(point)) {
         const plane = this._uniforms.u_clipPlane;
         return Geometry.clipped(this._uniforms, this._uniforms.u_clipStage ? this.stagePosition(point) : point) ||
-            this.maskOpacity(point) <= 0 ||
-            ((point[0] * plane[0]) + (point[1] * plane[1])) > plane[2];
+            opacity <= 0 || ((point[0] * plane[0]) + (point[1] * plane[1])) > plane[2];
     }
 
     updateNineSlice (value) {
@@ -754,16 +740,18 @@ class Drawable {
     }
 
     _isTouchingNearest (vec) {
-        return this.skin.isTouchingNearest(getLocalPosition(this, vec));
+        const position = getLocalPosition(this, vec);
+        return position !== null && this.skin.isTouchingNearest(position);
     }
 
     _isTouchingLinear (vec) {
-        return this.skin.isTouchingLinear(getLocalPosition(this, vec));
+        const position = getLocalPosition(this, vec);
+        return position !== null && this.skin.isTouchingLinear(position);
     }
 
     _isTouchingNearestTexel (vec) {
         const position = getLocalPosition(this, vec);
-        if (position[0] < 0 || position[0] > 1 || position[1] < 0 || position[1] > 1) return false;
+        if (!position || position[0] < 0 || position[0] > 1 || position[1] < 0 || position[1] > 1) return false;
         return this.skin._silhouette.colorAtNearestTexel(position, __maskedTouchingColor)[3] > 0;
     }
 
@@ -912,12 +900,13 @@ class Drawable {
         this._updateClipUniform();
         this._updateGeometryUniforms();
         // Include parent scaling so CPU sensing uses the same skin resolution as drawing.
-        if (this.maskSkin) this.maskSkin.updateSilhouette(this.scale);
+        const maskSkin = this.maskSkin;
+        if (maskSkin && maskSkin !== this.skin) maskSkin.updateSilhouette(this.scale);
         if (this.skin) {
             const scale = this.scale;
             this.skin.updateSilhouette(scale);
 
-            if (this.skin === this.maskSkin) {
+            if (this.skin === maskSkin) {
                 // A shared texture is forced to NEAREST by the draw path, including the sprite itself.
                 this.isTouching = this._isTouchingNearestTexel;
             } else if (this.skin.useNearest(scale, this)) {
@@ -986,7 +975,7 @@ class Drawable {
      */
     static sampleColor4b (vec, drawable, dst, effectMask) {
         const localPosition = getLocalPosition(drawable, vec);
-        if (localPosition[0] < 0 || localPosition[1] < 0 ||
+        if (!localPosition || localPosition[0] < 0 || localPosition[1] < 0 ||
             localPosition[0] > 1 || localPosition[1] > 1) {
             dst[0] = 0;
             dst[1] = 0;

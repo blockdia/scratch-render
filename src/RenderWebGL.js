@@ -871,6 +871,12 @@ class RenderWebGL extends EventEmitter {
         this._containerCompositor.setStates(states);
     }
 
+    // Replace complete snapshots for the affected IDs only, preserving the rest of the scene.
+    updateDrawableContainerAppearances (states) {
+        if (!this._containerCompositor) this._containerCompositor = new ContainerCompositor(this);
+        this._containerCompositor.setStates(states, true);
+    }
+
     updateDrawableContainerAppearance (id, effects, clip) {
         if (!this._containerCompositor) this._containerCompositor = new ContainerCompositor(this);
         this._containerCompositor.setState(id, effects, clip);
@@ -2395,8 +2401,10 @@ class RenderWebGL extends EventEmitter {
             // Skip private skins, if requested.
             if (opts.skipPrivateSkins && drawable.skin.private) continue;
 
-            // Skip drawables with a skin that does not have a texture.
-            if (!drawable.skin.getTexture(drawableScale)) continue;
+            // Resolve each texture once at the framebuffer scale. Requesting the same skin again
+            // at its native scale would overwrite a high-resolution text bubble's texture.
+            const skinUniforms = drawable.skin.getUniforms(drawableScale);
+            if (!skinUniforms.u_skin) continue;
 
             const uniforms = {u_warpMesh: 0};
 
@@ -2418,9 +2426,10 @@ class RenderWebGL extends EventEmitter {
                 });
             }
 
-            Object.assign(uniforms,
-                drawable.skin.getUniforms(drawableScale),
-                drawable.getUniforms());
+            Object.assign(uniforms, skinUniforms, drawable.getUniforms());
+            const maskSkin = drawable.maskSkin;
+            uniforms.u_mask = maskSkin && maskSkin !== drawable.skin ? maskSkin.getTexture(drawableScale) :
+                uniforms.u_skin;
 
             // Apply extra uniforms after the Drawable's, to allow overwriting.
             if (opts.extraUniforms) {
@@ -2430,15 +2439,15 @@ class RenderWebGL extends EventEmitter {
             if (uniforms.u_skin) {
                 twgl.setTextureParameters(
                     gl, uniforms.u_skin, {
-                        minMag: (drawable.skin === drawable.maskSkin ||
+                        minMag: (drawable.skin === maskSkin ||
                             drawable.skin.useNearest(drawableScale, drawable)) ?
                             gl.NEAREST : gl.LINEAR
                     }
                 );
             }
 
-            // Set sampler state at draw time, including masks shared with a costume texture.
-            if (uniforms.u_maskMode && uniforms.u_mask) {
+            // A shared mask already uses the primary texture's NEAREST filter.
+            if (uniforms.u_maskMode && uniforms.u_mask && uniforms.u_mask !== uniforms.u_skin) {
                 twgl.setTextureParameters(gl, uniforms.u_mask, {minMag: gl.NEAREST});
             }
 

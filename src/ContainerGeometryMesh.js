@@ -6,17 +6,23 @@ const interpolate = (a, b, t) => ({
     uv: a.uv.map((n, i) => n + ((b.uv[i] - n) * t))
 });
 const split = (polygon, axis, limit, inverse) => {
+    const distances = polygon.map(vertex => {
+        const p = Geometry.homogeneous(inverse, vertex.p);
+        return p[axis] - (limit * p[2]);
+    });
+    // A tangent cut leaves the entire cell intact, including any coincident edge.
+    if (!distances.some(d => d < 0) || !distances.some(d => d > 0)) return [polygon];
     const sides = [[], []];
     for (let i = 0; i < polygon.length; i++) {
         const a = polygon[i];
-        const b = polygon[(i + 1) % polygon.length];
-        const p = Geometry.homogeneous(inverse, a.p);
-        const q = Geometry.homogeneous(inverse, b.p);
-        const da = p[axis] - (limit * p[2]);
-        const db = q[axis] - (limit * q[2]);
-        sides[da >= 0 ? 1 : 0].push(a);
+        const next = (i + 1) % polygon.length;
+        const da = distances[i];
+        const db = distances[next];
+        // Vertices on the cut belong to both cells. Only strict crossings need a new vertex.
+        if (da <= 0) sides[0].push(a);
+        if (da >= 0) sides[1].push(a);
         if ((da > 0 && db < 0) || (da < 0 && db > 0)) {
-            const v = interpolate(a, b, da / (da - db));
+            const v = interpolate(a, polygon[next], da / (da - db));
             sides[0].push(v);
             sides[1].push(v);
         }
@@ -31,9 +37,9 @@ const polygons = (points, steps, renderFirst = false) => {
         const g = step.warp;
         if (g && g.nineSlice) {
             for (const [axis, values] of [[0, g.x.source], [1, g.y.source]]) {
-                for (const limit of [values[1], values[2]]) {
-                    result = result.flatMap(poly => split(poly, axis, limit, step.inverse));
-                }
+                // A zero-width border uses the center segment even outside the reference frame.
+                if (values[1] > values[0]) result = result.flatMap(poly => split(poly, axis, values[1], step.inverse));
+                if (values[2] < values[3]) result = result.flatMap(poly => split(poly, axis, values[2], step.inverse));
             }
         }
         result = result.map(poly => {
