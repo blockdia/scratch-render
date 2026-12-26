@@ -2273,6 +2273,11 @@ class RenderWebGL extends EventEmitter {
             }
         };
         this._bufferInfo = twgl.createBufferInfoFromArrays(this._gl, quad);
+        // WebGL validates all active attributes even when u_warpMesh is zero. Replace any short
+        // pen or clipped mesh buffers with the same six vertices already used by the quad.
+        const attribs = this._bufferInfo.attribs;
+        attribs.a_warpPosition = attribs.a_position;
+        attribs.a_stagePosition = attribs.a_position;
     }
 
     /**
